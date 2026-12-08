@@ -57,6 +57,7 @@ cur_primaryId = 0
 MOT_PARAM_VERSION = 93.039 # corresponds to DISABLE_MOT_ENGINE = 93039 in src/common/backend/utils/init/globals.cpp in openGauss-server
 MODIFY_B_COMPA_PARAM_VERSION = 93.089
 MODIFY_D_COMPA_PARAM_VERSION = 93.090
+PARTITION_SCAN_OPTIMIZATION_VERSION = 93.174
 MAX_CLOG_BUFFERS = 131072
 B_COMPATIBILITY_PARAMS1 = [
     'dolphin.sql_mode',
@@ -96,6 +97,7 @@ class UpgradeImpl:
         self.dnInst = None
         self.dnStandbyInsts = []
         self.context = upgrade
+        self.partition_scan_gucs = {}
         self.newCommitId = ""
         self.oldCommitId = ""
         self.isLargeInplaceUpgrade = False
@@ -429,6 +431,7 @@ class UpgradeImpl:
             self.check_mot_tables()
             self.check_b_compatibility_params()
             self.check_d_compatibility_param()
+            self.read_partition_scan_gucs()
             self.check_publication_subscription()
             self.check_shared_buffers()
 
@@ -679,6 +682,19 @@ class UpgradeImpl:
                             "Status: {1}. Output: {2}".format(dbname, status, output))
         self.context.modifyDCompatibilityParam = True
         self.context.dCompatibilityParamValue = output
+
+    def read_partition_scan_gucs(self):
+        if self.context.action != const.ACTION_AUTO_UPGRADE or not (
+                float(self.context.oldClusterNumber) < PARTITION_SCAN_OPTIMIZATION_VERSION
+                <= float(self.context.newClusterNumber)):
+            return
+        for name in ("partition_page_estimation", "partition_iterator_elimination"):
+            # Kernels predating the parameter had the optimization disabled.
+            sql = "SELECT COALESCE((SELECT setting FROM pg_catalog.pg_settings WHERE name = '%s'), 'off')" % name
+            status, value = self.execSqlCommandInPrimaryDN(sql)
+            if status != 0 or value not in ("on", "off"):
+                raise Exception("Failed to read %s before upgrade: %s" % (name, value))
+            self.partition_scan_gucs[name] = value
 
     def check_publication_subscription(self):
         """
@@ -2474,6 +2490,8 @@ class UpgradeImpl:
             self.recover_dss_dirs()
         else:
             self.process_dssfiles_onexlog()
+            for name, old_value in self.partition_scan_gucs.items():
+                self.setGUCValue(name, old_value, action_type="set", upgrade_node=True)
         
         if self.context.modifyMotParam and not isRollback:
             self.context.logger.debug("need to modify mot guc param enable_mot_server = on when upgrade")

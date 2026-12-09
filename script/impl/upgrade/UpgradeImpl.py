@@ -58,6 +58,7 @@ MOT_PARAM_VERSION = 93.039 # corresponds to DISABLE_MOT_ENGINE = 93039 in src/co
 MODIFY_B_COMPA_PARAM_VERSION = 93.089
 MODIFY_D_COMPA_PARAM_VERSION = 93.090
 PARTITION_SCAN_OPTIMIZATION_VERSION = 93.174
+LITE_MEMORY_STATS_DEFAULT_CHANGE_VERSION = 93.174
 MAX_CLOG_BUFFERS = 131072
 B_COMPATIBILITY_PARAMS1 = [
     'dolphin.sql_mode',
@@ -98,6 +99,7 @@ class UpgradeImpl:
         self.dnStandbyInsts = []
         self.context = upgrade
         self.partition_scan_gucs = {}
+        self.old_disable_memory_stats = ""
         self.newCommitId = ""
         self.oldCommitId = ""
         self.isLargeInplaceUpgrade = False
@@ -432,6 +434,7 @@ class UpgradeImpl:
             self.check_b_compatibility_params()
             self.check_d_compatibility_param()
             self.read_partition_scan_gucs()
+            self.read_disable_memory_stats()
             self.check_publication_subscription()
             self.check_shared_buffers()
 
@@ -695,6 +698,18 @@ class UpgradeImpl:
             if status != 0 or value not in ("on", "off"):
                 raise Exception("Failed to read %s before upgrade: %s" % (name, value))
             self.partition_scan_gucs[name] = value
+
+    def read_disable_memory_stats(self):
+        # The Lite default changed within kernel version 93.174.
+        if self.context.action != const.ACTION_AUTO_UPGRADE or not (
+                float(self.context.oldClusterNumber) <= LITE_MEMORY_STATS_DEFAULT_CHANGE_VERSION
+                <= float(self.context.newClusterNumber)):
+            return
+        sql = "SELECT setting FROM pg_catalog.pg_settings WHERE name = 'disable_memory_stats';"
+        status, value = self.execSqlCommandInPrimaryDN(sql)
+        if status != 0 or value not in ("", "on", "off"):
+            raise Exception("Failed to read disable_memory_stats before upgrade: %s" % value)
+        self.old_disable_memory_stats = value
 
     def check_publication_subscription(self):
         """
@@ -2492,6 +2507,9 @@ class UpgradeImpl:
             self.process_dssfiles_onexlog()
             for name, old_value in self.partition_scan_gucs.items():
                 self.setGUCValue(name, old_value, action_type="set", upgrade_node=True)
+            if self.old_disable_memory_stats in ("on", "off"):
+                self.setGUCValue("disable_memory_stats", self.old_disable_memory_stats,
+                                 action_type="set", upgrade_node=True)
         
         if self.context.modifyMotParam and not isRollback:
             self.context.logger.debug("need to modify mot guc param enable_mot_server = on when upgrade")

@@ -45,8 +45,10 @@ class StreamingSwitchoverHandler(StreamingBase):
                 self.update_streaming_info("cluster", "promote_fail")
             raise Exception(
                 ErrorCode.GAUSS_516["GAUSS_51632"] % "switchover" + "Error:%s" % str(error))
+        finally:
+            self.remove_cluster_maintance_file()
         self.logger.log("Successfully do streaming disaster recovery switchover.")
-
+        
     def streaming_switchover_single_inst(self):
         """
         streaming disaster recovery switchover for single_inst cluster
@@ -118,7 +120,6 @@ class StreamingSwitchoverHandler(StreamingBase):
                 self.logger.debug("Roll back switchover step:%s" % rollback_step)
                 if can_delete_maintance_file_at_rollback:
                     self.remove_cluster_maintance_file_for_switchover()
-                    self.remove_cluster_maintance_file()
                 if rollback_step < 4 or (rollback_step >= 4 and
                                          self.streaming_switchover_roll_back_condition()):
                     self.streaming_switchover_roll_back(update_query=True)

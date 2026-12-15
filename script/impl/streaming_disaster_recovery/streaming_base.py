@@ -2197,6 +2197,7 @@ class StreamingBase(object):
                     parallelTool.parallelExecute(self.start_primary_dn, params)
             self.write_streaming_step("5_start_primary_dn_done")
         if stream_disaster_step < 6:
+            self.remove_cluster_maintance_file()
             self.start_cluster()
             cluster_normal_status = [DefaultValue.CLUSTER_STATUS_NORMAL,
                                      DefaultValue.CLUSTER_STATUS_DEGRADED]

@@ -11,7 +11,7 @@
 # See the Mulan PSL v2 for more details.
 
 declare binarylib_dir='None'
-declare gcc_version='10.3'
+declare gcc_version='14.3'
 declare module_name="openGauss-OM"
 declare version_number='8.0.0-RC1'
 declare version_Kernel='92.298'
@@ -32,7 +32,7 @@ function print_help()
     echo "Usage: $0 [OPTION]
     -h|--help                         show help information
     -3rd|--binarylib_dir              the parent directory of binarylibs
-    -cv|--gcc_version                 the gcc version only accepts 7.3 and 10.3
+    -cv|--gcc_version                 the gcc version only accepts 7.3, 10.3 and 14.3
     "
 }
 

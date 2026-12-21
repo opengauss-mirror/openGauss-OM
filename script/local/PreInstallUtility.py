@@ -1973,15 +1973,18 @@ Common options:
                                 cgroup_etc_dir + " Error: \n%s" % output)
 
         # check or prepare libcgroup lib
-        libcgroup_target = "/usr/local/lib/libcgroup.so.2"
-        cmd = "ldd %s | grep 'libcgroup.so.2'" % cgroup_exe_dir
+        # libcgroup 3.2.0 的 soname 为 libcgroup.so.3，ldd 按实际 soname 校验，避免随版本硬编码
+        cmd = "ldd %s | grep 'libcgroup.so'" % cgroup_exe_dir
         (status, output) = subprocess.getstatusoutput(cmd)
         if status != 0:
             self.logger.logExit(ErrorCode.GAUSS_514["GAUSS_51400"] % cmd + " Error: \n%s" % output)
         elif str(output).find("not found") != -1:
+            # ldd 输出形如 "libcgroup.so.3 => not found"，按实际 soname 拷入系统库目录
+            libcgroup_soname = str(output).split("=>")[0].strip()
+            libcgroup_target = "/usr/local/lib/%s" % libcgroup_soname
             cmd = "cp '%s' '%s' && ldconfig" % (libcgroup_dir, libcgroup_target)
-            self.logger.debug("Need copy libcgroup.so.2 from %s to %s." %
-                              (libcgroup_dir, libcgroup_target))
+            self.logger.debug("Need copy %s from %s to %s." %
+                              (libcgroup_soname, libcgroup_dir, libcgroup_target))
             (status, output) = subprocess.getstatusoutput(cmd)
             if status != 0:
                 self.logger.logExit(ErrorCode.GAUSS_502["GAUSS_50214"] % libcgroup_target +

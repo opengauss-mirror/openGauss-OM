@@ -15,6 +15,7 @@ import pwd
 import json
 import shlex
 import time
+import signal
 
 sys.path.append(sys.path[0] + "/../../../")
 from gspylib.common.ErrorCode import ErrorCode
@@ -148,6 +149,8 @@ class Kernel(BaseComponent):
         (status, output) = subprocess.getstatusoutput(cmd)
         self.logger.debug("cmd is %s; output: %s" % (cmd, output))
         if (status != 0):
+            build_status = status  # 保存 gs_ctl 退出码，用于崩溃/信号判断
+            build_output = output  # 保留 gs_ctl build 的真实输出，避免被后续 ping 输出覆盖
             hostname_cmd = "cat /etc/hosts | grep -i '#Gauss OM IP Hosts Mapping' | awk '{print $2}' | grep -v 'localhost'"
             (status, result) = subprocess.getstatusoutput(hostname_cmd)
             self.logger.debug("cmd is %s; output: %s" % (hostname_cmd, result))
@@ -156,12 +159,13 @@ class Kernel(BaseComponent):
             host_list = result.splitlines()
             for host in host_list:
                 ping_cmd_list = [ping_tool, host, '-c', '5']
-                (output, error, status) = CmdUtil.execCmdList(ping_cmd_list)
+                (ping_output, error, status) = CmdUtil.execCmdList(ping_cmd_list)
                 self.logger.debug("cmd is %s; output: %s" % (' '.join(ping_cmd_list), result))
                 if status != 0:
-                    raise Exception(f"{ping_tool} {host} failed! {output}")
+                    raise Exception(f"{ping_tool} {host} failed! {ping_output}")
             raise Exception(ErrorCode.GAUSS_514["GAUSS_51400"] % cmd +
-                            " Error: \n%s " % output)
+                            " Error: \n%s %s" % (build_output,
+                                                 self.getBuildDiag(build_status)))
 
     def build_cascade(self, buidMode="full", standByBuildTimeout=300):
         """
@@ -171,7 +175,36 @@ class Kernel(BaseComponent):
         (status, output) = subprocess.getstatusoutput(cmd)
         if (status != 0):
             raise Exception(ErrorCode.GAUSS_514["GAUSS_51400"] % cmd +
-                            " Error: \n%s " % output)
+                            " Error: \n%s %s" % (output, self.getBuildDiag(status)))
+
+    def getBuildDiag(self, status):
+        """
+        function: 收集 gs_ctl build 失败后的补充诊断信息
+                  （退出码/信号解码、dmesg 崩溃证据、core 文件），便于定位崩溃类故障
+        input : gs_ctl 退出码
+        output: str
+        """
+        diag = ""
+        if status >= 128:
+            try:
+                sig_name = signal.Signals(status - 128).name
+            except ValueError:
+                sig_name = "SIG(%d)" % (status - 128)
+            diag = "\n[OM] gs_ctl exit code: %d, killed by signal %s, the process may have crashed." % (
+                status, sig_name)
+        else:
+            diag = "\n[OM] gs_ctl exit code: %d" % status
+        # dmesg 崩溃证据（只读，需 root 才可看到 segfault 记录）
+        (st, out) = subprocess.getstatusoutput(
+            "dmesg 2>/dev/null | tail -20 | grep -iE 'segfault|trap|general protection|gs_ctl|gaussdb'")
+        if st == 0 and out.strip():
+            diag += "\n[OM] dmesg tail:\n%s" % out
+        # core 文件（当前目录与数据目录）
+        (st, out) = subprocess.getstatusoutput(
+            "ls -l core* '%s'/core* 2>/dev/null | head -10" % self.instInfo.datadir)
+        if st == 0 and out.strip():
+            diag += "\n[OM] core files:\n%s" % out
+        return diag
 
     """
     Desc: 

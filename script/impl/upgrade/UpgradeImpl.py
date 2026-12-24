@@ -58,6 +58,7 @@ MOT_PARAM_VERSION = 93.039 # corresponds to DISABLE_MOT_ENGINE = 93039 in src/co
 MODIFY_B_COMPA_PARAM_VERSION = 93.089
 MODIFY_D_COMPA_PARAM_VERSION = 93.090
 PARTITION_SCAN_OPTIMIZATION_VERSION = 93.174
+INDEX_SCAN_OPTIMIZATION_VERSION = 93.178
 LITE_MEMORY_STATS_DEFAULT_CHANGE_VERSION = 93.174
 MAX_CLOG_BUFFERS = 131072
 B_COMPATIBILITY_PARAMS1 = [
@@ -98,7 +99,7 @@ class UpgradeImpl:
         self.dnInst = None
         self.dnStandbyInsts = []
         self.context = upgrade
-        self.partition_scan_gucs = {}
+        self.scan_optimization_gucs = {}
         self.old_disable_memory_stats = ""
         self.newCommitId = ""
         self.oldCommitId = ""
@@ -433,7 +434,7 @@ class UpgradeImpl:
             self.check_mot_tables()
             self.check_b_compatibility_params()
             self.check_d_compatibility_param()
-            self.read_partition_scan_gucs()
+            self.read_scan_optimization_gucs()
             self.read_disable_memory_stats()
             self.check_publication_subscription()
             self.check_shared_buffers()
@@ -686,18 +687,25 @@ class UpgradeImpl:
         self.context.modifyDCompatibilityParam = True
         self.context.dCompatibilityParamValue = output
 
-    def read_partition_scan_gucs(self):
-        if self.context.action != const.ACTION_AUTO_UPGRADE or not (
-                float(self.context.oldClusterNumber) < PARTITION_SCAN_OPTIMIZATION_VERSION
-                <= float(self.context.newClusterNumber)):
+    def read_scan_optimization_gucs(self):
+        if self.context.action != const.ACTION_AUTO_UPGRADE:
             return
-        for name in ("partition_page_estimation", "partition_iterator_elimination"):
+        old_version = float(self.context.oldClusterNumber)
+        new_version = float(self.context.newClusterNumber)
+        guc_versions = (
+            ("partition_page_estimation", PARTITION_SCAN_OPTIMIZATION_VERSION),
+            ("partition_iterator_elimination", PARTITION_SCAN_OPTIMIZATION_VERSION),
+            ("enable_indexscan_optimization", INDEX_SCAN_OPTIMIZATION_VERSION),
+        )
+        for name, version in guc_versions:
+            if not (old_version < version <= new_version):
+                continue
             # Kernels predating the parameter had the optimization disabled.
             sql = "SELECT COALESCE((SELECT setting FROM pg_catalog.pg_settings WHERE name = '%s'), 'off')" % name
             status, value = self.execSqlCommandInPrimaryDN(sql)
             if status != 0 or value not in ("on", "off"):
                 raise Exception("Failed to read %s before upgrade: %s" % (name, value))
-            self.partition_scan_gucs[name] = value
+            self.scan_optimization_gucs[name] = value
 
     def read_disable_memory_stats(self):
         # The Lite default changed within kernel version 93.174.
@@ -2505,7 +2513,7 @@ class UpgradeImpl:
             self.recover_dss_dirs()
         else:
             self.process_dssfiles_onexlog()
-            for name, old_value in self.partition_scan_gucs.items():
+            for name, old_value in self.scan_optimization_gucs.items():
                 self.setGUCValue(name, old_value, action_type="set", upgrade_node=True)
             if self.old_disable_memory_stats in ("on", "off"):
                 self.setGUCValue("disable_memory_stats", self.old_disable_memory_stats,

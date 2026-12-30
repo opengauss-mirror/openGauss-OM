@@ -69,9 +69,11 @@ except ImportError as e:
     glo_cmd = "rm -rf '%s' && cp -r '%s' '%s' " % (psutilLinux,
                                                    psutilLinuxBak,
                                                    psutilLinux)
-    glo_cmd += " && rm -rf '%s' && cp -r '%s' '%s' " % (psutilPosix,
-                                                        psutilPosixBak,
-                                                        psutilPosix)
+    # psutil 7.x 起 posix 扩展已并入 _psutil_linux，不再产出 _psutil_posix.so，仅在其存在时切换
+    if os.path.exists(psutilPosixBak):
+        glo_cmd += " && rm -rf '%s' && cp -r '%s' '%s' " % (psutilPosix,
+                                                            psutilPosixBak,
+                                                            psutilPosix)
     psutilFlag = True
     for psutilnum in range(3):
         (status_mvPsutil, output_mvPsutil) = subprocess.getstatusoutput(

@@ -52,9 +52,10 @@ except ImportError as e:
         if os.path.exists(abi_path):
             os.remove(abi_path)
 
-    # 2. 执行备份so覆盖标准so
+    # 2. 执行备份so覆盖标准so；psutil 7.x 无 _psutil_posix 扩展，仅在其存在时切换
     glo_cmd = "rm -rf '{}' && cp -r '{}' '{}'".format(psutilLinux, psutilLinuxBak, psutilLinux)
-    glo_cmd += " && rm -rf '{}' && cp -r '{}' '{}'".format(psutilPosix, psutilPosixBak, psutilPosix)
+    if os.path.exists(psutilPosixBak):
+        glo_cmd += " && rm -rf '{}' && cp -r '{}' '{}'".format(psutilPosix, psutilPosixBak, psutilPosix)
 
     psutilFlag = False
     for _ in range(3):
